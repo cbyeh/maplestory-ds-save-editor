@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex">
+<title>MapleStory DS save editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1><span class="portrait" style="--i:2"></span>MapleStory DS save editor</h1>
+  <div class="bar" id="actions" hidden>
+    <button type="button" id="undo">Undo all changes</button>
+    <button type="button" id="download" class="primary">Download edited save</button>
+  </div>
+</header>
+<label id="drop">
+  <strong>Drop your save here, or click to choose it</strong>
+  <span>A <code>.sav</code> or <code>.dsv</code> file. It stays on your computer, and the original is never changed.</span>
+  <input type="file" id="file" accept=".sav,.dsv">
+</label>
+<p id="message" role="status"></p>
+<nav id="characters" aria-label="Characters"></nav>
+<nav id="tabs" aria-label="Sections"></nav>
+<main id="view"></main>
+<dialog id="picker"></dialog>
+<footer>Unofficial fan tool. MapleStory and its artwork belong to Nexon.</footer>
+<script src="data.js"></script>
+<script src="save.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
