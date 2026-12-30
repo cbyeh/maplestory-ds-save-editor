@@ -49,13 +49,16 @@ function select(options, value, action) {
 const usableItems = (c, type) => Object.keys(DATA.items).filter(id => id.startsWith(type) && c.canUse(id));
 const learnAll = c => DATA.skills[c.cls].forEach(([, , tiers], i) => i && tiers.forEach(t => c.skill(i + 1, t, true)));
 const setLevel = (c, level) => { c.level = level; c.exp = DATA.exp[level - 1]; };
-const setCard = (c, n, on) => {
-  save.bookBit(c.file, 0, n, on);
-  if (on && DATA.encounter[n - 1]) save.bookBit(c.file, 0x20, DATA.encounter[n - 1], true);
+// Card states match the game's book: 0 never met ("?"), 1 met (faded), 2 card collected.
+const CARD_STATES = ["Never met", "Met, no card", "Card collected"], BOSS_STATES = ["Never met", "", "Met"];
+const metBits = n => [DATA.encounter[n - 1]].flat(); // some monsters have several variants
+const cardState = (c, n) => save.bookBit(c.file, 0, n) ? 2 : +metBits(n).some(b => save.bookBit(c.file, 0x20, b));
+const setCard = (c, n, state) => {
+  save.bookBit(c.file, 0, n, state === 2);
+  metBits(n).forEach(b => save.bookBit(c.file, 0x20, b, state > 0));
 };
 function completeBook(c) {
-  DATA.cards.forEach((_, i) => setCard(c, i + 1, true));
-  for (let n = 1; n <= 150; n++) save.bookBit(c.file, 0x20, n, true);
+  DATA.cards.forEach((_, i) => setCard(c, i + 1, 2));
   DATA.bosses.forEach((_, i) => save.bookBit(c.file, 0x19, i, true));
 }
 
@@ -156,25 +159,32 @@ const TABS = {
   },
 
   "Monster book"(c) {
-    const entries = bookPage < 6
+    const boss = bookPage >= 6;
+    const entries = !boss
       ? DATA.cards.slice(bookPage * 24, bookPage * 24 + 24).map(([name, n], i) => {
           const card = bookPage * 24 + i + 1;
-          return [name, n, save.bookBit(c.file, 0, card), on => setCard(c, card, on)];
+          return [name, n, cardState(c, card), state => setCard(c, card, state)];
         })
       : DATA.bosses.slice((bookPage - 6) * 24, (bookPage - 5) * 24).map(([name, n], i) => {
-          const boss = (bookPage - 6) * 24 + i;
-          return [name, n, save.bookBit(c.file, 0x19, boss), on => save.bookBit(c.file, 0x19, boss, on)];
+          const bit = (bookPage - 6) * 24 + i;
+          return [name, n, save.bookBit(c.file, 0x19, bit) ? 2 : 0, state => save.bookBit(c.file, 0x19, bit, state > 0)];
         });
     return [section(`Page ${bookPage + 1} of 8: ${PAGE_BONUS[bookPage]}`,
-      hint(`Shared by everyone in file ${c.file + 1}. Completing a page gives them all its bonus. Click a card to collect or remove it.`),
+      hint(`Shared by everyone in file ${c.file + 1}. Completing a page gives them all its bonus. ${boss ? "Click a boss to switch between never met (?) and met." : "Click a monster to step through never met (?), met without its card (faded) and card collected."}`),
       bar(...PAGE_BONUS.map((_, i) => {
         const b = button(i + 1, () => { bookPage = i; render(); }, "toggle");
         b.ariaPressed = i === bookPage;
         b.ariaLabel = `Page ${i + 1}`;
         return b;
-      }), button("Complete this page", () => edit(() => entries.forEach(e => e[3](true)))),
+      }), button("Complete this page", () => edit(() => entries.forEach(e => e[3](2)))),
       button("Complete the book", () => edit(() => completeBook(c)))),
-      el("div", { className: "book" }, ...entries.map(([name, n, on, action]) => toggle([icon(n), name], on, action, "card"))))];
+      el("div", { className: "book" }, ...entries.map(([name, n, state, action]) => {
+        const b = button("", () => edit(() => action(boss ? 2 - state : (state + 1) % 3)), `card s${state}`);
+        b.append(icon(n), name);
+        b.title = (boss ? BOSS_STATES : CARD_STATES)[state];
+        b.ariaLabel = `${name}: ${b.title}`;
+        return b;
+      })))];
   },
 
   Chests(c) {
