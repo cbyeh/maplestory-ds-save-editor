@@ -236,12 +236,15 @@ function render() {
   // Rebuilding the page would drop keyboard focus, so put it back on the same control.
   const controls = () => [...document.querySelectorAll("nav button, main button, main input, main select")];
   const focus = controls().indexOf(document.activeElement);
-  $("characters").replaceChildren(...save.characters().map(c => {
+  const card = c => {
     const b = el("button", { type: "button", onclick: () => { current = c; render(); } }, portrait(c.cls),
-      el("span", {}, c.name || "?", el("small", {}, `Level ${c.level} ${CLASSES[c.cls]}`), el("small", {}, `File ${c.file + 1}${c.quick ? ", Quick Save" : ""}`)));
+      el("span", {}, c.name || "?", el("small", {}, `Level ${c.level} ${CLASSES[c.cls]}`), el("small", {}, c.quick ? "Quick Save" : "Main save")));
     b.ariaPressed = c.base === current.base;
     return b;
-  }));
+  };
+  const list = save.characters();
+  $("characters").replaceChildren(...[0, 1].filter(f => list.some(c => c.file === f)).map(f =>
+    el("div", { className: "file" }, el("h2", {}, `File ${f + 1}`), ...list.filter(c => c.file === f).map(card))));
   $("tabs").replaceChildren(...Object.keys(TABS).map(t => {
     const b = button(t, () => { tab = t; render(); });
     b.ariaPressed = t === tab;
