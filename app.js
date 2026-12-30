@@ -306,8 +306,7 @@ const TABS = {
         button("Finish the story", () => {
           if (confirm(`Mark ${c.name}'s whole story as finished and move them to the ending in the Clock Tower? This also sets their quest items.`)) edit(() => c.finishStory(DATA));
         }),
-        toggle("Saw the true ending (unlocks the Gallery)", c.flag(9999), on => c.flag(9999, on)),
-        ...(c.cls === 3 ? [toggle("Knows the Toy Factory password", c.flag(4905), on => c.flag(4905, on))] : [])),
+        toggle("Saw the true ending (unlocks the Gallery)", c.flag(9999), on => c.flag(9999, on))),
         hint("Finishing the story also unlocks its movies. Level, gear and chests stay as they are. A character with no skill on any button gets one on L, because the game's menu can crash without it.")),
       section("Story flags (advanced)", warn("These can leave a character stuck. Change them only if you know what they do."),
         bar(search), hint("Shows flags that are on until you search, up to 200 rows."), out)];
