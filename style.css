@@ -31,6 +31,10 @@ nav button[aria-pressed=true], .toggle[aria-pressed=true] { border-color: var(--
 #characters .file button { gap: .1rem; padding: .35rem .5rem .35rem .35rem; }
 #characters button { display: flex; align-items: center; gap: .5rem; text-align: left; line-height: 1.25; }
 #characters small { display: block; color: var(--soft); }
+#characters .used { border-style: dashed; } .used .portrait { opacity: .45; }
+.danger { color: light-dark(#b3201b, #ff8a80); }
+.signature { display: block; width: min(100%, 720px); margin-bottom: .7rem; border: 1px solid var(--line); image-rendering: pixelated; cursor: crosshair; touch-action: none; }
+td small { color: var(--soft); }
 .portrait { width: 64px; height: 64px; margin: -14px -8px -4px -10px; background: url(classes.png) calc(var(--i) * -64px) 0; image-rendering: pixelated; }
 h1 .portrait { margin: -12px -6px -4px -14px; }
 .icon { flex: none; display: inline-block; width: 32px; height: 32px; background: url(icons.png) calc(var(--x) * -32px) calc(var(--y) * -32px); image-rendering: pixelated; }

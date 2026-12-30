@@ -1,6 +1,6 @@
 "use strict";
 let save, original, fileName, current, tab = "Character", bookPage = 0, dirty = false;
-let chestFilter = "", unopenedOnly = false;
+let chestFilter = "", unopenedOnly = false, others = [], erasing = false;
 const $ = id => document.getElementById(id);
 const ROMAN = ["", "I", "II", "III"];
 const PAGE_BONUS = ["Max HP +350", "Max MP +350", "DEX +50", "STR +30", "INT +30", "Attack +50", "Attack +50", "LUK +77"];
@@ -38,7 +38,7 @@ const number = (value, max, action) => el("input", { type: "number", min: 0, max
   onchange: e => edit(() => action(Math.max(0, Math.min(max, Math.floor(+e.target.value) || 0)))) });
 function select(options, value, action) {
   const s = el("select", { onchange: e => edit(() => action(e.target.value)) });
-  if (!options.some(o => String(o[0]) === String(value))) options = [[value, `Current: ${value}`], ...options];
+  if (!options.some(o => String(o[0]) === String(value))) options = [[value, `Current: ${value || "custom spot"}`], ...options];
   const groups = {};
   for (const [v, text, group] of options)
     (group ? groups[group] ??= s.appendChild(el("optgroup", { label: group })) : s)
@@ -76,6 +76,43 @@ function pickGear(c, slot) {
   $("picker").showModal();
 }
 
+const slotLabel = c => `File ${c.file + 1} ${c.quick ? c.used ? "used Quick Save" : "Quick Save" : "main save"}, ${c.name || "no name"}, level ${c.level}`;
+const chapterName = i => i ? `Chapter ${i}: ${DATA.chapters[current.cls][i][1]}.` : "Prologue.";
+// Starts, copies or replaces the main save of one class in one file.
+function pickSlot(file, cls) {
+  const target = save.characters().find(c => c.table === file * 2 && c.cls === cls);
+  const finish = action => {
+    if (target && !confirm(`Replace ${slotLabel(target)}? Undo all changes brings it back.`)) return;
+    $("picker").close();
+    edit(() => current = action());
+  };
+  const sources = [["", save], ...others].flatMap(([from, s]) => s.characters()
+    .filter(c => c.cls === cls && !(s === save && c.base === target?.base)).map(c => [`${from}${slotLabel(c)}`, c]));
+  const name = el("input", { value: "New", maxLength: 6 });
+  const other = el("input", { type: "file", accept: ".sav,.dsv", onchange: async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const s = new Save(await f.arrayBuffer());
+      if (!s.characters().some(c => c.cls === cls)) throw new Error(`${f.name} has no ${CLASSES[cls]}.`);
+      others.push([`${f.name}: `, s]);
+      say("");
+    } catch (err) { say(err.message, true); }
+    $("picker").close();
+    pickSlot(file, cls);
+  } });
+  $("picker").replaceChildren(
+    bar(el("h2", {}, `File ${file + 1} ${CLASSES[cls]}`), button("Cancel", () => $("picker").close())),
+    ...($("message").className ? [warn($("message").textContent)] : []),
+    ...(target ? [] : [section("Start a new character", el("div", { className: "fields" }, field("Name (up to 6 letters)", name)),
+      bar(button("Start", () => finish(() => save.create(file, cls, name.value, DATA)))),
+      ...(cls === 2 ? [hint("Archers begin at level 20 in the game.")] : []))]),
+    section(`Copy an existing ${CLASSES[cls]} here`, ...sources.map(([label, c]) => bar(button(label, () => finish(() => save.copy(c, file))))),
+      field("From another save file", other),
+      hint("Copies everything except the monster book, which belongs to the file. A copy from another file also clears this character's Quick Save.")));
+  if (!$("picker").open) $("picker").showModal();
+}
+
 const TABS = {
   Character(c) {
     const start = DATA.exp[c.level - 1], next = DATA.exp[c.level] ?? Infinity;
@@ -84,7 +121,9 @@ const TABS = {
       .sort((a, b) => (a[2] === "Unnamed maps") - (b[2] === "Unnamed maps") || a[1].localeCompare(b[1], "en", { numeric: true }));
     const portals = Object.keys(DATA.maps[c.map]?.[2] ?? {});
     const go = (map, portal) => c.moveTo(map, portal, ...DATA.maps[map][2][portal]);
+    const [maxHp, maxMp] = c.maximums(DATA);
     return [
+      ...(c.used ? [warn("The game has already loaded this Quick Save and won't offer it again, so edits here do nothing. You can still copy it over the main save.")] : []),
       section("Quick boosts", bar(
         button("Level 99", () => edit(() => setLevel(c, 99))),
         button("Learn all skills", () => edit(() => learnAll(c))),
@@ -97,11 +136,12 @@ const TABS = {
           field("Level", select(DATA.exp.map((_, i) => [i + 1, i + 1]), c.level, v => setLevel(c, +v))),
           field("EXP", number(c.exp, 0x7FFFFFFF, v => c.exp = v)),
           field("Mesos", number(c.mesos, 99999999, v => c.mesos = v)),
-          field("Current HP", number(c.hp, 99999, v => c.hp = v)),
-          field("Current MP", number(c.mp, 65535, v => c.mp = v)),
+          ...(c.quick && !c.used ? [
+            field(`Current HP (maximum ${maxHp})`, number(c.hp, maxHp, v => c.hp = Math.max(1, v))),
+            field(`Current MP (maximum ${maxMp})`, number(c.mp, maxMp, v => c.mp = v))] : []),
           field("Play time (seconds)", number(c.playSeconds, 0xFFFFFFFF, v => c.playSeconds = v))),
         ...(c.exp < start || c.exp >= next ? [warn("EXP doesn't match this level. Choose the level again to fix it.")] : []),
-        hint("Choosing a level sets the matching EXP. Strength, maximum HP and other stats follow from level and gear.")),
+        hint(`Choosing a level sets the matching EXP. Maximum HP is ${maxHp} and maximum MP ${maxMp}. They follow from level, gear and the monster book.${c.quick ? "" : " The game fills both when it loads a main save."}`)),
       section("Gear", el("div", { className: "tiles" }, ...EQUIP_SLOTS.map((name, slot) => {
         const item = DATA.items[c.equipped(slot)];
         return el("button", { type: "button", className: "tile", onclick: () => pickGear(c, slot) },
@@ -112,7 +152,12 @@ const TABS = {
         el("div", { className: "fields" },
           field("Map", select(maps, c.map, v => go(v, Object.keys(DATA.maps[v][2])[0]))),
           ...(portals.length ? [field("Entrance", select(portals.map((p, i) => [p, `Entrance ${i + 1}`]), c.portal, p => go(c.map, p)))] : [])),
-        warn("Some maps start a story scene or expect earlier story progress. Towns are the safest choice.")),
+        warn("Some maps start a story scene or a boss fight as soon as you arrive. Towns are the safest choice.")),
+      section("Copy or delete", bar(
+        button(c.quick ? "Copy over the main save" : "Replace with a copy", () => pickSlot(c.file, c.cls)),
+        ...(c.quick ? [] : [button("Delete character", () => {
+          if (confirm(`Delete ${c.name} and any Quick Save? Undo all changes brings them back.`)) edit(() => save.remove(c.file, c.cls));
+        }, "danger")]))),
     ];
   },
 
@@ -211,23 +256,60 @@ const TABS = {
         button("Mark all opened", () => edit(() => DATA.chests.forEach(x => c.flag(x[2], true))))), list)];
   },
 
-  "Story (advanced)"(c) {
+  Signature(c) {
+    const { width, height } = SIGNATURE;
+    const canvas = el("canvas", { width, height, className: "signature", ariaLabel: `Signature of file ${c.file + 1}` });
+    const pen = canvas.getContext("2d");
+    const paint = () => {
+      const image = pen.createImageData(width, height);
+      for (let i = 0; i < width * height; i++) image.data.fill(save.ink(c.file, i % width, Math.floor(i / width)) ? 0 : 255, 4 * i, 4 * i + 3).fill(255, 4 * i + 3, 4 * i + 4);
+      pen.putImageData(image, 0, 0);
+    };
+    let last;
+    const at = e => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * width / b.width, (e.clientY - b.top) * height / b.height]; };
+    const line = e => {
+      const [x, y] = at(e), steps = Math.ceil(Math.max(Math.abs(x - last[0]), Math.abs(y - last[1]), 1));
+      for (let i = 0; i <= steps; i++) for (const dx of [0, 1]) for (const dy of [0, 1]) {
+        const px = Math.floor(last[0] + (x - last[0]) * i / steps) + dx, py = Math.floor(last[1] + (y - last[1]) * i / steps) + dy;
+        if (px >= 0 && py >= 0 && px < width && py < height) save.ink(c.file, px, py, !erasing);
+      }
+      last = [x, y];
+      dirty = true;
+      paint();
+    };
+    canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); last = at(e); line(e); };
+    canvas.onpointermove = e => { if (last) line(e); };
+    canvas.onpointerup = canvas.onpointercancel = () => last = undefined;
+    paint();
+    return [section(`Signature of file ${c.file + 1}`, hint("Draw with the mouse or a finger. Everyone in the file shares it."), canvas,
+      bar(toggle("Eraser", erasing, on => erasing = on), button("Clear", () => edit(() => save.clearSignature(c.file)))))];
+  },
+
+  Story(c) {
+    const chapter = n => DATA.chapters[c.cls].findLastIndex(([start]) => n >= start);
+    const mine = n => [100, 1000].some(size => Math.floor(n / size) === c.cls + 1);
     const out = el("div");
-    const search = el("input", { type: "search", placeholder: "Flag number or map", ariaLabel: "Search flags", oninput: () => list() });
+    const search = el("input", { type: "search", placeholder: "Flag number, map or text", ariaLabel: "Search flags", oninput: () => list() });
     const where = ids => ids.slice(0, 4).map(mapLabel).join(", ") + (ids.length > 4 ? ` and ${ids.length - 4} more` : "");
     const list = () => {
       const q = search.value.trim().toLowerCase();
-      const hits = Object.entries(DATA.flags).filter(([n, [set, used]]) =>
-        q ? n === q || [...set, ...used].some(m => mapLabel(m).toLowerCase().includes(q)) : c.flag(+n)).slice(0, 200);
-      out.replaceChildren(el("table", {}, el("tr", {}, ...["On", "Flag", "Changed in", "Checked in"].map(t => el("th", {}, t))),
-        ...hits.map(([n, [set, used]]) => el("tr", {},
+      const hits = Object.entries(DATA.flags).filter(([n, [set, used, note = ""]]) =>
+        q ? n === q || note.toLowerCase().includes(q) || [...set, ...used].some(m => mapLabel(m).toLowerCase().includes(q)) : c.flag(+n)).slice(0, 200);
+      out.replaceChildren(el("table", {}, el("tr", {}, ...["On", "Flag", "What happens", "Changed in", "Checked in"].map(t => el("th", {}, t))),
+        ...hits.map(([n, [set, used, note = ""]]) => el("tr", {},
           el("td", {}, el("input", { type: "checkbox", checked: c.flag(+n), ariaLabel: `Flag ${n}`, onchange: e => { c.flag(+n, e.target.checked); dirty = true; } })),
-          el("td", {}, n), el("td", {}, where(set)), el("td", {}, where(used))))));
+          el("td", {}, n), el("td", {}, ...(mine(+n) ? [el("small", {}, `${chapterName(chapter(+n))} `)] : []), note), el("td", {}, where(set)), el("td", {}, where(used))))));
     };
     list();
     return [
-      ...(c.cls === 3 ? [section("Shortcuts", bar(toggle("Knows the Toy Factory password", c.flag(4905), on => c.flag(4905, on))))] : []),
-      section("Story flags", warn("These can leave a character stuck. Change them only if you know what they do."),
+      section("Shortcuts", bar(
+        button("Finish the story", () => {
+          if (confirm(`Mark ${c.name}'s whole story as finished and move them to the ending in the Clock Tower? This also sets their quest items.`)) edit(() => c.finishStory(DATA));
+        }),
+        toggle("Saw the true ending (unlocks the Gallery)", c.flag(9999), on => c.flag(9999, on)),
+        ...(c.cls === 3 ? [toggle("Knows the Toy Factory password", c.flag(4905), on => c.flag(4905, on))] : [])),
+        hint("Finishing the story also unlocks its movies. Level, gear and chests stay as they are. A character with no skill on any button gets one on L, because the game's menu can crash without it.")),
+      section("Story flags (advanced)", warn("These can leave a character stuck. Change them only if you know what they do."),
         bar(search), hint("Shows flags that are on until you search, up to 200 rows."), out)];
   },
 };
@@ -238,26 +320,29 @@ function render() {
   const focus = controls().indexOf(document.activeElement);
   const card = c => {
     const b = el("button", { type: "button", onclick: () => { current = c; render(); } }, portrait(c.cls),
-      el("span", {}, c.name || "?", el("small", {}, `Level ${c.level} ${CLASSES[c.cls]}`), el("small", {}, c.quick ? "Quick Save" : "Main save")));
+      el("span", {}, c.name || "?", el("small", {}, `Level ${c.level} ${CLASSES[c.cls]}`), el("small", {}, c.used ? "Used Quick Save" : c.quick ? "Quick Save" : "Main save")));
     b.ariaPressed = c.base === current.base;
+    b.classList.toggle("used", c.used);
     return b;
   };
+  const empty = (f, cls) => el("button", { type: "button", className: "used", onclick: () => pickSlot(f, cls) }, portrait(cls),
+    el("span", {}, `Add ${CLASSES[cls]}`, el("small", {}, "Empty")));
   const list = save.characters();
-  $("characters").replaceChildren(...[0, 1].filter(f => list.some(c => c.file === f)).map(f =>
-    el("div", { className: "file" }, el("h2", {}, `File ${f + 1}`), ...list.filter(c => c.file === f).map(card))));
+  current = list.find(c => c.base === current?.base) ?? list[0];
+  $("characters").replaceChildren(...[0, 1].map(f => el("div", { className: "file" }, el("h2", {}, `File ${f + 1}`),
+    ...list.filter(c => c.file === f).map(card),
+    ...[0, 1, 2, 3].filter(cls => !list.some(c => c.table === f * 2 && c.cls === cls)).map(cls => empty(f, cls)))));
   $("tabs").replaceChildren(...Object.keys(TABS).map(t => {
     const b = button(t, () => { tab = t; render(); });
     b.ariaPressed = t === tab;
     return b;
   }));
-  $("view").replaceChildren(...TABS[tab](current));
+  $("view").replaceChildren(...(current ? TABS[tab](current) : [hint("This save has no characters. Add one above.")]));
   if (focus >= 0) controls()[focus]?.focus({ preventScroll: true });
 }
 
 function open(bytes, name) {
-  const opened = new Save(bytes), list = opened.characters();
-  if (!list.length) throw new Error("This save has no characters.");
-  [save, original, fileName, current, dirty] = [opened, bytes, name, list[0], false];
+  [save, original, fileName, current, dirty] = [new Save(bytes), bytes, name, undefined, false];
   $("actions").hidden = false;
   $("drop").className = "small";
   $("drop").firstElementChild.textContent = `Editing ${name}. Drop or choose another save to switch.`;
